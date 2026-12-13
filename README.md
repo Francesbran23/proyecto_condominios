@@ -20,6 +20,117 @@ asistente de IA.
 El frontend de Vercel comunica con el backend de Render. El backend usa Neon
 PostgreSQL mediante `DATABASE_URL`, no la API publica del navegador.
 
+### Diagrama de arquitectura del sistema
+
+```mermaid
+flowchart LR
+    U[Usuario administrador]
+
+    subgraph Cliente["Cliente web"]
+        R[React 18 / React Scripts]
+        SS[sessionStorage - token JWT]
+        PDF[Vista y descarga de recibos]
+        R <--> SS
+        R <--> PDF
+    end
+
+    subgraph Despliegue["Despliegue en la nube"]
+        V[Vercel - frontend React]
+        EX[Render - Express]
+    end
+
+    subgraph Neon["Servicios Neon"]
+        PG[(PostgreSQL - rama production)]
+        OBJ[Object Storage privado - bucket receipts]
+        RT[Realtime - consultas selladas]
+        AI[AI Gateway - modelos LLM]
+    end
+
+    subgraph Servicios["Servicios externos"]
+        RS[Resend - correo]
+    end
+
+    U --> R
+    R -->|HTTP / JSON y Authorization Bearer| V
+    V --> EX
+
+    EX -->|JWT, validaciones y operaciones CRUD| PG
+    EX -->|Migraciones database/neon-schema.sql| PG
+    EX -->|Generar PDF con PDF-Lib| PDFS[Recibo PDF]
+    PDFS -->|Guardar o recuperar PDF privado| OBJ
+    OBJ -->|PDF por byte stream autenticado| EX
+    EX -->|Sellar consulta liveReceiptQuery| RT
+    RT -->|Actualizacion en vivo al cliente| R
+    EX -->|Enviar recibos y restablecer contrasena| RS
+    EX -->|Peticion de modelos y respuestas| AI
+    R -->|Preguntas del asistente| EX
+```
+
+### Flujo principal de una operacion
+
+```mermaid
+sequenceDiagram
+    actor Admin as Administrador
+    participant React as React / Vercel
+    participant API as Express / Render
+    participant JWT as JWT y scrypt
+    participant DB as Neon PostgreSQL
+    participant PDF as PDF-Lib
+    participant Obj as Neon Object Storage
+    participant Mail as Resend
+    participant Live as Neon Realtime
+
+    Admin->>React: Inicia sesion
+    React->>API: POST /api/getAdmin
+    API->>DB: Valida administrador
+    API->>JWT: Verifica contrasena y genera token
+    JWT-->>React: Token JWT
+    React->>React: Guarda token en sessionStorage
+
+    Admin->>React: Registra datos o genera recibo
+    React->>API: HTTP con Authorization Bearer
+    API->>JWT: Verifica JWT
+    API->>DB: INSERT, UPDATE, DELETE o SELECT
+    DB-->>API: Resultado o error
+
+    alt Generacion de PDF
+        API->>PDF: Construye el recibo
+        PDF-->>API: Documento PDF
+        API->>Obj: Guarda receipts/{id}/recibo.pdf
+        Obj-->>API: pdf_storage_key
+        API->>DB: Asocia la clave al recibo
+    end
+
+    opt Actualizacion en vivo
+        API->>Live: Sella la consulta de recibos
+        Live-->>React: Resultado reactivo
+    end
+
+    opt Envio por correo
+        API->>Mail: Envia recibo o restablecimiento
+        Mail-->>API: Confirmacion
+    end
+
+    API-->>React: Respuesta JSON
+    React-->>Admin: Actualiza la interfaz
+```
+
+### Componentes internos del proyecto
+
+| Carpeta o archivo | Responsabilidad |
+|---|---|
+| `src/` | Aplicacion React, rutas protegidas y componentes de interfaz |
+| `src/api.js` | Cliente Axios, URL del backend y token JWT |
+| `src/componentes/` | Formularios de login, condominios, edificios, departamentos, inquilinos y recibos |
+| `back/conexionDataBase.js` | API Express, autenticacion, validacion, CRUD, correos, PDF y Realtime |
+| `back/neonDatabase.js` | Pool de PostgreSQL y adaptacion de consultas |
+| `back/storage.js` | Acceso privado a Neon Object Storage mediante S3 |
+| `back/reciboPdf.js` | Generacion de recibos PDF con PDF-Lib |
+| `database/neon-schema.sql` | Esquema principal de PostgreSQL |
+| `database/migrations/` | Cambios numerados y reproducibles del esquema |
+| `neon.ts` | Configuracion declarativa de servicios y buckets Neon |
+| `scripts/start.js` | Levanta React y Express juntos en desarrollo local |
+
 ## Tecnologias
 
 - React 18 y React Scripts.
